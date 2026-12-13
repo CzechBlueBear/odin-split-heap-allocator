@@ -60,4 +60,5 @@ the caller always calls free() with the same allocator that was used to allocate
 # Multithreading
 
 The allocator is *not* thread safe (it is meant mostly for environments where only one processor
-is running). But it is perfectly OK to run multiple threads where each thread uses its own instance.
+is running). But it is perfectly OK to run multiple threads where each thread uses its own instance
+with a separate memory area.
