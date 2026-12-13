@@ -1,19 +1,12 @@
-First and foremost, this is my experimental stuff - feel free to peruse the code
-and use it for any purpose, but please beware - I can't provide any guarantees.
+Please note: this is my experimental stuff - feel free to peruse the code
+and use it for any purpose, but I can't provide any guarantees.
 (See also the LICENSE.)
 
-# Pool-based allocator for Odin
+# Split-heap allocator for Odin
 
-This is my attempt on a simple, compact allocator
-that uses a fixed-size memory pool as the heap.
-(It is possible to adapt to a growable pool, and I will try to do it in the future.)
-
-The main reason for this is my attempt at a rudimentary kernel written in Odin,
-where - at the boot phase - the only available memory is the .bss area reserved
-by the EFI firmware. It can probably be useful in similar scenarios, like standalone embedded apps.
-
-Definitely it is not the fastest around, nor the most efficient.
-If it has any positives, it will be simplicity and predictability.
+This is my attempt on a simple, compact allocator meant for situations where the only memory
+available is in a large chunk, typically when booted from EFI without an OS, or possibly
+on a microcontroller.
 
 Its operation is fully deterministic, i.e. the same set of alloc/free calls will (should)
 result in exactly the same structure of the pool, and the same set of allocations, when freed
@@ -23,7 +16,7 @@ in the same order (I think even in a different order but I did not try to prove 
 ## Speed
 
 Allocation times depend mostly on the number of existing allocations, regardless of their byte size.
-Both alloc() and free() should be O(n) at worst, probably better.
+Both alloc() and free() should be O(n) at worst, but probably better.
 
 ## Allocation strategy and placement in memory
 
