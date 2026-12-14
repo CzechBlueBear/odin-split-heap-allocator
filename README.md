@@ -1,12 +1,11 @@
-Please note: this is my experimental stuff - feel free to peruse the code
-and use it for any purpose, but I can't provide any guarantees.
-(See also the LICENSE.)
-
 # Split-heap allocator for Odin
 
 This is my attempt on a simple, compact allocator meant for situations where the only memory
 available is in a large chunk, typically when booted from EFI without an OS, or possibly
 on a microcontroller.
+
+It allows allocation and freeing of blocks of arbitrary sizes in arbitrary order,
+using a predefined pool of memory as backing.
 
 Its operation is fully deterministic, i.e. the same set of alloc/free calls will (should)
 result in exactly the same structure of the pool, and the same set of allocations, when freed
@@ -57,8 +56,23 @@ It only uses the Allocator structure and the memory pool.
 Therefore, it is completely fine to use multiple instances of the same allocator, provided that
 the caller always calls free() with the same allocator that was used to allocate the block.
 
-# Multithreading
+## Multithreading
 
 The allocator is *not* thread safe (it is meant mostly for environments where only one processor
 is running). But it is perfectly OK to run multiple threads where each thread uses its own instance
 with a separate memory area.
+
+## Future development
+
+If time and energy permit, I intend to implement at least these features:
+
+* using smaller descriptors if the pool is small - using 64-bit descriptors allows for huge pool
+  but is a waste if the pool is so small that it could be addressed with 32 bits; this would help
+  caching and especially on microchips
+* enable growing the pool, allowing its use with brk()-style growable backing. This will probably
+  need swapping the descriptor array with the block backing area because the descriptor array can be
+  moved in memory but the allocated blocks cannot.
+* enable using more than one pool, useful when the backing memory is non-contiguous.
+* allow subdividing freed and uncoalesced blocks by inserting and removing zero size descriptors
+  in the array (it must keep sorted).
+* speed up search for a block by address by interval halving (descriptors are sorted).
