@@ -1,7 +1,8 @@
-package pool_allocator
+package split_heap_allocator
 
 import "base:runtime"
 import "core:testing"
+import "core:fmt"
 import "core:log"
 import "core:strings"
 
@@ -174,14 +175,15 @@ test4 :: proc (t: ^testing.T) {
     p^ = 42
 
     s := strings.clone("Hellope!")
+    fmt.printfln("%s", s)
 
     ponies_by_element: map[string]string
-    ponies_by_element["bravery"] = "Rainbow Dash"
+    ponies_by_element["bravery"]    = "Rainbow Dash"
     ponies_by_element["generosity"] = "Rarity"
-    ponies_by_element["honesty"] = "Applejack"
-    ponies_by_element["kindness"] = "Fluttershy"
-    ponies_by_element["laughter"] = "Pinkie Pie"
-    ponies_by_element["magic"] = "Twilight Sparkle"
+    ponies_by_element["honesty"]    = "Applejack"
+    ponies_by_element["kindness"]   = "Fluttershy"
+    ponies_by_element["laughter"]   = "Pinkie Pie"
+    ponies_by_element["magic"]      = "Twilight Sparkle"
 
     log_allocator_stats(cast(^Allocator)(context.allocator.data))
 }

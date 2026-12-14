@@ -1,4 +1,4 @@
-package pool_allocator
+package split_heap_allocator
 
 import "base:runtime"
 import "core:slice"
