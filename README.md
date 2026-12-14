@@ -75,4 +75,4 @@ If time and energy permit, I intend to implement at least these features:
 * enable using more than one pool, useful when the backing memory is non-contiguous.
 * allow subdividing freed and uncoalesced blocks by inserting and removing zero size descriptors
   in the array (it must keep sorted).
-* speed up search for a block by address by interval halving (descriptors are sorted).
+* speed up search for a block by address by interval bisection (descriptors are sorted).
