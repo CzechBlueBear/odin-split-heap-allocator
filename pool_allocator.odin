@@ -2,6 +2,7 @@ package pool_allocator
 
 import "base:runtime"
 import "core:slice"
+import "core:log"
 
 MIN_POOL_SIZE :: 32768
 
@@ -11,24 +12,33 @@ MIN_POOL_SIZE :: 32768
 init_pool_allocator :: proc (allocator: ^Allocator, pool: rawptr, pool_size: u64) -> runtime.Allocator {
 	assert(uintptr(pool) >= MIN_POOL_SIZE, "pool is too small")
 
+	// positions and sizes may need to be adjusted
+	// these will be the effective values:
+	eff_allocator := allocator
+	eff_pool := pool
+	eff_pool_size := pool_size
+
+	// FIXME: probably not needed - adjust the pool to be on a multiple of 16 bytes
+	// shift := 16 - (uintptr(eff_pool) % 16)
+	// eff_pool = rawptr(uintptr(eff_pool) + shift)
+	// eff_pool_size -= u64(shift)
+
 	if allocator == nil {
+		// FIXME: is this really useful?
 		// Alternative way to be used when the caller cannot, for any reason,
 		// put the allocator state structure on the stack.
 		// Uses a small part of the pool to hold the structure itself.
-		alt_allocator := cast(^Allocator)(pool)
-		alt_pool := rawptr(uintptr(pool) + size_of(Allocator))
-		alt_pool_size := pool_size - size_of(Allocator)
-		init_allocator(alt_allocator, uintptr(alt_pool), alt_pool_size)
-		return runtime.Allocator {
-			pool_allocator_proc,
-			rawptr(alt_allocator)
-		}
+		eff_allocator := cast(^Allocator)(eff_pool)
+		eff_pool := rawptr(uintptr(eff_pool) + size_of(Allocator))
+		eff_pool_size := eff_pool_size - size_of(Allocator)
 	}
 
-	init_allocator(allocator, uintptr(pool), pool_size)
+	log.info("effective pool position:", eff_pool, "size", eff_pool_size)
+
+	init_allocator(eff_allocator, uintptr(eff_pool), eff_pool_size)
 	return runtime.Allocator {
 		pool_allocator_proc,
-		rawptr(allocator)
+		rawptr(eff_allocator)
 	}
 }
 
@@ -46,20 +56,21 @@ pool_allocator_proc :: proc (
 {
 	allocator := cast(^Allocator)(allocator_data)
 
-	#partial switch mode {
-		case .Alloc_Non_Zeroed:
-			result, err := alloc(allocator, u64(size))
-			if err != nil {
-				return nil, err
-			}
-			return slice.bytes_from_ptr(result, size), .None
+	// zero or negative alignment does not make sense, caller should fix their code
+	if alignment <= 0 {
+		return nil, .Invalid_Argument
+	}
 
-		case .Alloc:
-			result, err := alloc(allocator, u64(size))
+	#partial switch mode {
+		case .Alloc, .Alloc_Non_Zeroed:
+			result, err := alloc(allocator, u64(size), alignment)
+			assert(alignment == 1 || (uintptr(result) % uintptr(alignment) == 0))
 			if err != nil {
 				return nil, err
 			}
-			_memset(result, 0, u64(size))
+			if mode == .Alloc {
+				_memset(result, 0, u64(size))
+			}
 			return slice.bytes_from_ptr(result, size), .None
 
 		case .Free:
@@ -160,7 +171,7 @@ init_allocator :: proc "contextless" (allocator: ^Allocator, pool: uintptr, pool
  Calling alloc() with 0 requested bytes is a safe no-op and returns nil
  (which is also safe to pass to a subsequent free()).
  */
-alloc :: proc (allocator: ^Allocator, request: u64) -> (rawptr, runtime.Allocator_Error) {
+alloc :: proc (allocator: ^Allocator, request: u64, alignment: int=1) -> (rawptr, runtime.Allocator_Error) {
 
 	// a surprisingly frequent special case
 	if request == 0 {
@@ -179,7 +190,7 @@ alloc :: proc (allocator: ^Allocator, request: u64) -> (rawptr, runtime.Allocato
 	adjusted_request := (request % 16 == 0) ? request : 16*(1 + request/16)
 	assert(adjusted_request >= request)
 
-	return _allocate_from_pool(allocator, uintptr(adjusted_request))
+	return _allocate_from_pool_aligned(allocator, uintptr(adjusted_request), alignment)
 }
 
 /*
@@ -275,30 +286,35 @@ _allocate_with_existing_descriptor :: proc (allocator: ^Allocator, descriptor: ^
  by reusing freed blocks.
  Returns the address of the newly allocated block, or 0 if not found.
  */
-_allocate_with_existing_descriptors :: proc (allocator: ^Allocator, request: u64) -> uintptr {
+_allocate_with_existing_descriptors :: proc (allocator: ^Allocator, request: u64, alignment: int = 1) -> uintptr {
 	assert(request > 0)
+	assert(alignment > 0)
 
 	// in attempt to limit fragmentation,
 	// we can accept blocks with similar but higher capacity
 	acceptable_min_size := request
 	acceptable_max_size := max(16, 3*request/2)
 
-	// peruse the descriptors to find a sufficiently large free block
-	// (start from the end because newest descriptors have the largest chance to be freed)
+	// peruse the descriptors to find a free block that is both sufficiently large
+	// and properly aligned (start from the end because typically there are the most free blocks)
 	candidate_block_descriptor: ^Descriptor = nil
 	for i in 0..<allocator.descriptor_count {
 		descriptor := _get_descriptor(allocator, i)
 		if descriptor.block_size < 0 &&
 			-descriptor.block_size >= i64(acceptable_min_size) &&
-			-descriptor.block_size <= i64(acceptable_max_size) {
+			-descriptor.block_size <= i64(acceptable_max_size) &&
+			(descriptor.block_address % uintptr(alignment)) == 0 {
 
 			// if the block is exactly the requested size, it is an immediate match
 			if -descriptor.block_size == i64(request) {
 				return _allocate_with_existing_descriptor(allocator, descriptor)
 			}
 
-			// if the size does not match exactly but is reasonable, remember it
-			candidate_block_descriptor := descriptor
+			// if the size does not match exactly but it's of reasonable size
+			// and the alignment matches, remember it
+			if descriptor.block_address % uintptr(alignment) == 0 {
+				candidate_block_descriptor = descriptor
+			}
 		}
 	}
 
@@ -392,6 +408,45 @@ _try_coalesce_last_block :: proc (allocator: ^Allocator) -> bool {
 		return true
 	}
 	return false
+}
+
+_allocate_from_pool_aligned :: proc (allocator: ^Allocator, request: uintptr, alignment: int) -> (rawptr, runtime.Allocator_Error) {
+	assert(request > 0)
+	assert(alignment > 0)
+
+	// how much padding we need to be aligned
+	padding := allocator.pool_cork % uintptr(alignment)
+	if padding == 0 {
+
+		// we are lucky and the cork is properly aligned, so allocate normally
+		return _allocate_from_pool(allocator, request)
+	}
+
+	// if the padding is smaller than the smallest allowed block size,
+	// increase it - it's wasteful but we have not much choice
+	if padding < 16 {
+		padding = 16 + padding
+	}
+
+	// we will need memory for two blocks: the padding block
+	// and the requested block itself; this means also two descriptors
+	total_size_needed := request + padding + 2*size_of(Descriptor)
+
+	// fail early if the free space is simply not enough
+	if _get_free_pool_space(allocator) < total_size_needed {
+		return nil, .Out_Of_Memory
+	}
+
+	_, err := _allocate_from_pool(allocator, padding)
+	if err != .None {
+		panic("error allocating padding even though size check passed!")
+	}
+	address: rawptr
+	address, err = _allocate_from_pool(allocator, request)
+	if err != .None {
+		panic("error allocating block even though size check passed!")
+	}
+	return address, .None
 }
 
 @private asm_memset :: asm (dst: rawptr, byte_value: u8, count: u64) [

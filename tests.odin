@@ -167,17 +167,21 @@ test4 :: proc (t: ^testing.T) {
     prev_allocator := context.allocator
     defer context.allocator = prev_allocator
 
-    //allocator: Allocator
-    context.allocator = init_pool_allocator(nil, &TESTING_POOL_4, TESTING_POOL_SIZE)
+    allocator: Allocator
+    context.allocator = init_pool_allocator(&allocator, &TESTING_POOL_4, TESTING_POOL_SIZE)
 
     p := new(int)
     p^ = 42
 
     s := strings.clone("Hellope!")
 
-    // not ready: requires special alignment
-    // m: map[string]string
-    // m["Hello"] = "world!"
+    ponies_by_element: map[string]string
+    ponies_by_element["bravery"] = "Rainbow Dash"
+    ponies_by_element["generosity"] = "Rarity"
+    ponies_by_element["honesty"] = "Applejack"
+    ponies_by_element["kindness"] = "Fluttershy"
+    ponies_by_element["laughter"] = "Pinkie Pie"
+    ponies_by_element["magic"] = "Twilight Sparkle"
 
     log_allocator_stats(cast(^Allocator)(context.allocator.data))
 }
