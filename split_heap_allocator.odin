@@ -7,45 +7,9 @@ import "core:log"
 MIN_POOL_SIZE :: 32768
 
 /*
- Create an Allocator structure for the pool allocator, allowing it to be used as the default allocator.
- */
-init_pool_allocator :: proc (allocator: ^Allocator, pool: rawptr, pool_size: u64) -> runtime.Allocator {
-	assert(uintptr(pool) >= MIN_POOL_SIZE, "pool is too small")
-
-	// positions and sizes may need to be adjusted
-	// these will be the effective values:
-	eff_allocator := allocator
-	eff_pool := pool
-	eff_pool_size := pool_size
-
-	// FIXME: probably not needed - adjust the pool to be on a multiple of 16 bytes
-	// shift := 16 - (uintptr(eff_pool) % 16)
-	// eff_pool = rawptr(uintptr(eff_pool) + shift)
-	// eff_pool_size -= u64(shift)
-
-	if allocator == nil {
-		// FIXME: is this really useful?
-		// Alternative way to be used when the caller cannot, for any reason,
-		// put the allocator state structure on the stack.
-		// Uses a small part of the pool to hold the structure itself.
-		eff_allocator := cast(^Allocator)(eff_pool)
-		eff_pool := rawptr(uintptr(eff_pool) + size_of(Allocator))
-		eff_pool_size := eff_pool_size - size_of(Allocator)
-	}
-
-	log.info("effective pool position:", eff_pool, "size", eff_pool_size)
-
-	init_allocator(eff_allocator, uintptr(eff_pool), eff_pool_size)
-	return runtime.Allocator {
-		pool_allocator_proc,
-		rawptr(eff_allocator)
-	}
-}
-
-/*
  Entry point to the allocator as specified by Odin runtime.
  */
-pool_allocator_proc :: proc (
+split_heap_allocator_proc :: proc (
 	allocator_data: rawptr,
 	mode: runtime.Allocator_Mode,
 	size,
@@ -91,7 +55,7 @@ pool_allocator_proc :: proc (
 }
 
 /*
- Allocator state.
+ Allocator state. You can use this as runtime.Allocator.
 
  There are two kinds of free spaces: free blocks and the pool of unstructured free memory.
  For each block (both allocated and free) there is a descriptor structure.
@@ -119,6 +83,7 @@ pool_allocator_proc :: proc (
  For simpler accounting, we also keep an independent count of free bytes in the pool.
  */
 Allocator :: struct {
+	hdr: runtime.Allocator,      // header for compatibility with Odin API
 	descriptors:     uintptr,    // array of descriptors
 	descriptor_count: u64,       // number of descriptors
 	pool_bottom:     uintptr,    // lowest address in the pool
@@ -150,9 +115,14 @@ Descriptor :: struct {
 	block_size:    i64,
 }
 
-init_allocator :: proc "contextless" (allocator: ^Allocator, pool: uintptr, pool_size: u64) {
-	allocator.pool_bottom = pool
-	allocator.pool_top = pool + uintptr(pool_size)
+/*
+ Initializes the split heap allocator specifically.
+ The 'pool' is the initial block of memory this allocator should use as backing for the allocations.
+ This is expected to be large (megabytes, even gigabytes if the hardware allows).
+ */
+split_heap_allocator_init :: proc "contextless" (allocator: ^Allocator, pool: uintptr, pool_size: u64) -> runtime.Allocator {
+	allocator.pool_bottom = uintptr(pool)
+	allocator.pool_top = uintptr(pool) + uintptr(pool_size)
 	allocator.free = pool_size
 
 	// descriptors will be added from the beginning (aka bottom) of the pool
@@ -161,6 +131,12 @@ init_allocator :: proc "contextless" (allocator: ^Allocator, pool: uintptr, pool
 
 	// blocks will be added from the end (top) of the pool
 	allocator.pool_cork = allocator.pool_top
+
+	// initialize the allocator header needed for the Odin API
+	allocator.hdr.procedure = split_heap_allocator_proc
+	allocator.hdr.data = allocator     // pointer to self, this is not an error
+
+	return allocator.hdr
 }
 
 /*

@@ -24,7 +24,7 @@ log_allocator_stats :: proc (allocator: ^Allocator) {
 test1 :: proc(t: ^testing.T) {
 	allocator: Allocator
 
-    init_allocator(&allocator, uintptr(&TESTING_POOL), TESTING_POOL_SIZE)
+    split_heap_allocator_init(&allocator, uintptr(&TESTING_POOL), TESTING_POOL_SIZE)
 
     testing.expect(t, allocator.free == TESTING_POOL_SIZE)
     testing.expect(t, allocator.descriptor_count == 0)
@@ -98,7 +98,7 @@ TESTING_POOL_2: [TESTING_POOL_SIZE]u8 = {}
 test2 :: proc(t: ^testing.T) {
     allocator: Allocator
 
-    init_allocator(&allocator, uintptr(&TESTING_POOL_2), TESTING_POOL_SIZE)
+    split_heap_allocator_init(&allocator, uintptr(&TESTING_POOL_2), TESTING_POOL_SIZE)
 
     err: runtime.Allocator_Error
     first_block, second_block, third_block: rawptr
@@ -136,7 +136,7 @@ TESTING_POOL_3: [TESTING_POOL_SIZE]u8 = {}
 test3 :: proc(t: ^testing.T) {
     allocator: Allocator
 
-    init_allocator(&allocator, uintptr(&TESTING_POOL_3), TESTING_POOL_SIZE)
+    split_heap_allocator_init(&allocator, uintptr(&TESTING_POOL_3), TESTING_POOL_SIZE)
 
     blocks: [256]rawptr
     err: runtime.Allocator_Error
@@ -165,11 +165,14 @@ TESTING_POOL_4: [TESTING_POOL_SIZE]u8
 @(test)
 test4 :: proc (t: ^testing.T) {
 
+    // arrange for previous allocator to be restored automatically at return
+    // (this plays no role in test but it would in real life)
     prev_allocator := context.allocator
     defer context.allocator = prev_allocator
 
+    // install our allocator
     allocator: Allocator
-    context.allocator = init_pool_allocator(&allocator, &TESTING_POOL_4, TESTING_POOL_SIZE)
+    context.allocator = split_heap_allocator_init(&allocator, uintptr(&TESTING_POOL_4), TESTING_POOL_SIZE)
 
     p := new(int)
     p^ = 42
@@ -177,6 +180,7 @@ test4 :: proc (t: ^testing.T) {
     s := strings.clone("Hellope!")
     fmt.printfln("%s", s)
 
+    // maps are special in that they allocate cache-aligned blocks
     ponies_by_element: map[string]string
     ponies_by_element["bravery"]    = "Rainbow Dash"
     ponies_by_element["generosity"] = "Rarity"
@@ -184,6 +188,24 @@ test4 :: proc (t: ^testing.T) {
     ponies_by_element["kindness"]   = "Fluttershy"
     ponies_by_element["laughter"]   = "Pinkie Pie"
     ponies_by_element["magic"]      = "Twilight Sparkle"
+
+    carebears_by_element: map[string]string
+    carebears_by_element["bravery"]     = "Brave Heart Lion"
+    carebears_by_element["caregiving"]  = "Gramps Bear"
+    carebears_by_element["confidence"]  = "Champ Bear"
+    carebears_by_element["curiosity"]   = "Tugs Bear"
+    carebears_by_element["determination"] = "Oopsy Bear"
+    carebears_by_element["friendship"]  = "Friend Bear"
+    carebears_by_element["honesty"]     = "Grumpy Bear"
+    carebears_by_element["hope"]        = "Wish Bear"
+    carebears_by_element["innocence"]   = "Hugs Bear"
+    carebears_by_element["laughter"]    = "Funshine Bear"
+    carebears_by_element["love"]        = "Love-A-Lot Bear"
+    carebears_by_element["reason"]      = "Bright Heart Raccoon"
+    carebears_by_element["safety"]      = "Bedtime Bear"
+    carebears_by_element["serendipity"] = "Good Luck Bear"
+    carebears_by_element["trust"]       = "Secret Bear"
+    carebears_by_element["understanding"] = "Tenderheart Bear"
 
     log_allocator_stats(cast(^Allocator)(context.allocator.data))
 }
