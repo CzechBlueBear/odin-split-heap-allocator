@@ -18,6 +18,42 @@ log_allocator_stats :: proc (allocator: ^Allocator) {
 }
 
 /*
+ Performs some consistency checks on the allocator, asserting out if something is incorrect.
+ */
+check_allocator_sanity :: proc (allocator: ^Allocator) {
+
+    // check if all blocks (both free and occupied) are of proper size
+    for i in 0..<allocator.descriptor_count {
+        descriptor := _get_descriptor(allocator, i)
+        if descriptor.block_size < 0 {
+            assert(descriptor.block_size <= -16, "descriptor with size -15..0 should not appear!")
+        }
+        else {
+            assert(descriptor.block_size >= 16, "descriptor with size 0..15 should not appear!")
+        }
+    }
+
+    // check if precalculated free memory size is equal to reality
+    real_mem_free := u64(allocator.pool_top - allocator.pool_bottom - _get_descriptors_size(allocator))
+    for i in 0..<allocator.descriptor_count {
+        descriptor := _get_descriptor(allocator, i)
+        if _is_block_occupied(descriptor) {
+            real_mem_free -= _get_block_size(descriptor)
+        }
+    }
+    assert(real_mem_free == allocator.free, "precalculated memory does not match real")
+
+    // check if all descriptors refer to addresses in descending order
+    // (because the block allocation area grows downwards)
+    prev_address := allocator.pool_top + 1
+    for i in 0..<allocator.descriptor_count {
+        descriptor := _get_descriptor(allocator, i)
+        assert(descriptor.block_address < prev_address)
+        prev_address = descriptor.block_address
+    }
+}
+
+/*
  Test the initialization and simplest possible allocations of 16 byte blocks.
  */
 @(test)
@@ -38,16 +74,19 @@ test1 :: proc(t: ^testing.T) {
     first_16, err = alloc(&allocator, 16)
     testing.expect_value(t, err, runtime.Allocator_Error.None)
     testing.expect_value(t, first_16, rawptr(uintptr(&TESTING_POOL) + TESTING_POOL_SIZE - 16))
+    testing.expect_value(t, allocator.descriptor_count, 1)
     testing.expect_value(t, allocator.free, TESTING_POOL_SIZE - 16 - size_of(Descriptor))
 
     second_16, err = alloc(&allocator, 16)
     testing.expect_value(t, err, runtime.Allocator_Error.None)
     testing.expect_value(t, second_16, rawptr(uintptr(&TESTING_POOL) + TESTING_POOL_SIZE - 32))
+    testing.expect_value(t, allocator.descriptor_count, 2)
     testing.expect_value(t, allocator.free, TESTING_POOL_SIZE - 32 - 2*size_of(Descriptor))
 
     third_16, err = alloc(&allocator, 16)
     testing.expect_value(t, err, runtime.Allocator_Error.None)
     testing.expect_value(t, third_16, rawptr(uintptr(&TESTING_POOL) + TESTING_POOL_SIZE - 48))
+    testing.expect_value(t, allocator.descriptor_count, 3)
     testing.expect_value(t, allocator.free, TESTING_POOL_SIZE - 48 - 3*size_of(Descriptor))
 
     // try freeing the middle one
@@ -56,6 +95,7 @@ test1 :: proc(t: ^testing.T) {
 
     err = free(&allocator, second_16)
     testing.expect_value(t, err, runtime.Allocator_Error.None)
+    testing.expect_value(t, allocator.descriptor_count, 3)
     testing.expect_value(t, allocator.free, TESTING_POOL_SIZE - 32 - 3*size_of(Descriptor))
 
     // next allocation of the same size should be satisfied using the same entry
@@ -64,6 +104,7 @@ test1 :: proc(t: ^testing.T) {
     second_16_again, err = alloc(&allocator, 16)
     testing.expect_value(t, err, runtime.Allocator_Error.None)
     testing.expect_value(t, second_16_again, second_16)
+    testing.expect_value(t, allocator.descriptor_count, 3)
     testing.expect_value(t, allocator.free, TESTING_POOL_SIZE - 48 - 3*size_of(Descriptor))
 
     log_allocator_stats(&allocator)
@@ -76,8 +117,10 @@ test1 :: proc(t: ^testing.T) {
 
     err = free(&allocator, second_16_again)
     testing.expect_value(t, err, runtime.Allocator_Error.None)
+    testing.expect_value(t, allocator.descriptor_count, 3)
     err = free(&allocator, third_16)
     testing.expect_value(t, err, runtime.Allocator_Error.None)
+    testing.expect_value(t, allocator.descriptor_count, 1)
     testing.expect_value(t, allocator.free, TESTING_POOL_SIZE - 16 - size_of(Descriptor))
 
     // free the last item, checking if something stupid does not happen
@@ -87,6 +130,7 @@ test1 :: proc(t: ^testing.T) {
     testing.expect_value(t, allocator.descriptor_count, 0)
 
     log_allocator_stats(&allocator)
+    check_allocator_sanity(&allocator)
 }
 
 TESTING_POOL_2: [TESTING_POOL_SIZE]u8 = {}
@@ -125,6 +169,7 @@ test2 :: proc(t: ^testing.T) {
     testing.expect_value(t, allocator.descriptor_count, 3)
 
     log_allocator_stats(&allocator)
+    check_allocator_sanity(&allocator)
 }
 
 TESTING_POOL_3: [TESTING_POOL_SIZE]u8 = {}
@@ -146,6 +191,7 @@ test3 :: proc(t: ^testing.T) {
     }
 
     log_allocator_stats(&allocator)
+    check_allocator_sanity(&allocator)
 
     for i in 0..<len(blocks) {
         if i & 0x1 == 0 {
@@ -155,6 +201,7 @@ test3 :: proc(t: ^testing.T) {
     }
 
     log_allocator_stats(&allocator)
+    check_allocator_sanity(&allocator)
 }
 
 TESTING_POOL_4: [TESTING_POOL_SIZE]u8
@@ -207,5 +254,6 @@ test4 :: proc (t: ^testing.T) {
     carebears_by_element["trust"]       = "Secret Bear"
     carebears_by_element["understanding"] = "Tenderheart Bear"
 
-    log_allocator_stats(cast(^Allocator)(context.allocator.data))
+    log_allocator_stats(cast(^Allocator)&allocator)
+    check_allocator_sanity(cast(^Allocator)&allocator)
 }
