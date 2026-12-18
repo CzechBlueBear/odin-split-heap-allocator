@@ -33,7 +33,7 @@ split_heap_allocator_proc :: proc (
 				return nil, err
 			}
 			if mode == .Alloc {
-				_memset(result, 0, u64(size))
+				our_memset(result, 0, u64(size))
 			}
 			return slice.bytes_from_ptr(result, size), .None
 
@@ -430,29 +430,6 @@ _allocate_from_pool_aligned :: proc (allocator: ^Allocator, request: uintptr, al
 		panic("error allocating block even though size check passed!")
 	}
 	return descriptor, .None
-}
-
-@private asm_memset :: asm (dst: rawptr, byte_value: u8, count: u64) [
-	dst = %rdi,
-	byte_value = %al,
-	count = %rcx,
-	#clobber %flags,
-	#clobber memory,
-] {
-	cld
-	rep
-	stosb
-}
-
-/*
- Set a block of memory to the given byte value.
- Marked private so as not to clash with the C runtime.
- */
-@private _memset :: proc "c" (dst: rawptr, val: i32, count: u64) -> rawptr {
-	if count > 0 {
-		asm_memset(dst, u8(val), count)
-	}
-	return dst
 }
 
 main :: proc() {
