@@ -24,7 +24,7 @@ check_allocator_sanity :: proc (allocator: ^Allocator) {
 
     // check if all blocks (both free and occupied) are of proper size
     for i in 0..<allocator.descriptor_count {
-        descriptor := _get_descriptor(allocator, i)
+        descriptor := allocator.descriptors[i]
         if descriptor.block_size < 0 {
             assert(descriptor.block_size <= -16, "descriptor with size -15..0 should not appear!")
         }
@@ -36,9 +36,9 @@ check_allocator_sanity :: proc (allocator: ^Allocator) {
     // check if precalculated free memory size is equal to reality
     real_mem_free := u64(allocator.pool_top - allocator.pool_bottom - _get_descriptors_size(allocator))
     for i in 0..<allocator.descriptor_count {
-        descriptor := _get_descriptor(allocator, i)
-        if _is_block_occupied(descriptor) {
-            real_mem_free -= _get_block_size(descriptor)
+        descriptor := allocator.descriptors[i]
+        if _is_block_occupied(&descriptor) {
+            real_mem_free -= u64(descriptor.block_size)
         }
     }
     assert(real_mem_free == allocator.free, "precalculated memory does not match real")
@@ -47,7 +47,7 @@ check_allocator_sanity :: proc (allocator: ^Allocator) {
     // (because the block allocation area grows downwards)
     prev_address := allocator.pool_top + 1
     for i in 0..<allocator.descriptor_count {
-        descriptor := _get_descriptor(allocator, i)
+        descriptor := allocator.descriptors[i]
         assert(descriptor.block_address < prev_address)
         prev_address = descriptor.block_address
     }

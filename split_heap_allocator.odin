@@ -84,7 +84,7 @@ split_heap_allocator_proc :: proc (
  */
 Allocator :: struct {
 	hdr: runtime.Allocator,      // header for compatibility with Odin API
-	descriptors:     uintptr,    // array of descriptors
+	descriptors:     [^]Descriptor,    // array of descriptors
 	descriptor_count: u64,       // number of descriptors
 	pool_bottom:     uintptr,    // lowest address in the pool
 	pool_top:        uintptr,    // highest address in the pool
@@ -109,7 +109,7 @@ split_heap_allocator_init :: proc "contextless" (allocator: ^Allocator, pool: ui
 	allocator.free = pool_size
 
 	// descriptors will be added from the beginning (aka bottom) of the pool
-	allocator.descriptors = allocator.pool_bottom
+	allocator.descriptors = cast([^]Descriptor)(allocator.pool_bottom)
 	allocator.descriptor_count = 0
 
 	// blocks will be added from the end (top) of the pool
@@ -174,17 +174,6 @@ _get_descriptors_size :: proc (allocator: ^Allocator) -> uintptr {
 }
 
 /*
- Returns a pointer to the descriptor with given index.
- Entries are numbered starting from 0 monotonically and never shuffled,
- but their array grows and shrinks from the end as needed.
- */
-_get_descriptor :: proc (allocator: ^Allocator, index: u64) -> ^Descriptor {
-	assert(index < allocator.descriptor_count)
-	descriptor := (^Descriptor)(allocator.descriptors + uintptr(index*size_of(Descriptor)))
-	return descriptor
-}
-
-/*
  Frees a block previously allocated by alloc() with the same allocator.
 
  Returns true normally, false if an error occurred.
@@ -207,7 +196,7 @@ free :: proc (allocator: ^Allocator, address: rawptr) -> runtime.Allocator_Error
 	// (start from the end because most churn happens at the end)
 	candidate_block_descriptor: ^Descriptor = nil
 	for i := allocator.descriptor_count-1; i32(i)>=0; i = i-1 {
-		descriptor := _get_descriptor(allocator, i)
+		descriptor := &allocator.descriptors[i]
 
 		if uintptr(address) == descriptor.block_address {
 			if _is_block_free(descriptor) {
@@ -238,7 +227,7 @@ free :: proc (allocator: ^Allocator, address: rawptr) -> runtime.Allocator_Error
 free_all :: proc (allocator: ^Allocator) -> runtime.Allocator_Error {
 	allocator.pool_cork = allocator.pool_top
 	allocator.free = u64(allocator.pool_top - allocator.pool_bottom)
-	allocator.descriptors = allocator.pool_bottom
+	allocator.descriptors = cast([^]Descriptor)(allocator.pool_bottom)
 	allocator.descriptor_count = 0
 	return .None
 }
@@ -273,7 +262,7 @@ _allocate_with_existing_descriptors :: proc (allocator: ^Allocator, request: u64
 	// and properly aligned (start from the end because typically there are the most free blocks)
 	candidate_block_descriptor: ^Descriptor = nil
 	for i in 0..<allocator.descriptor_count {
-		descriptor := _get_descriptor(allocator, i)
+		descriptor := &(allocator.descriptors[i])
 		block_size := _get_block_size(descriptor)
 		if _is_block_free(descriptor) &&
 			block_size >= acceptable_min_size &&
@@ -331,7 +320,7 @@ _allocate_from_pool :: proc (allocator: ^Allocator, request: uintptr) -> (^Descr
 	// sanity check:
 	// if we hit the cork by trying to add an allocator descriptor,
 	// we have made a mistake in calculating free space somewhere
-	assert(allocator.descriptors + _get_descriptors_size(allocator) < allocator.pool_cork,
+	assert(uintptr(allocator.descriptors) + _get_descriptors_size(allocator) < allocator.pool_cork,
 		"descriptor array and pool area overlap")
 
 	// take the requested amount of space from the pool
@@ -339,7 +328,7 @@ _allocate_from_pool :: proc (allocator: ^Allocator, request: uintptr) -> (^Descr
 	allocator.pool_cork -= request
 
 	// add a new descriptor for the newly allocated block
-	descriptor := (^Descriptor)(allocator.descriptors + _get_descriptors_size(allocator))
+	descriptor := &allocator.descriptors[allocator.descriptor_count]
 	allocator.descriptor_count += 1
 	descriptor.block_address = address
 	descriptor.block_size = i64(request)
@@ -364,7 +353,7 @@ _try_coalesce_last_block :: proc (allocator: ^Allocator) -> bool {
 		return false
 	}
 
-	descriptor := _get_descriptor(allocator, allocator.descriptor_count - 1)
+	descriptor := &allocator.descriptors[allocator.descriptor_count - 1]
 	if descriptor.block_size < 0 {
 
 		// last descriptor should always match the block that is the last,
