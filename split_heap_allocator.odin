@@ -12,8 +12,7 @@ MIN_POOL_SIZE :: 32768
 split_heap_allocator_proc :: proc (
 	allocator_data: rawptr,
 	mode: runtime.Allocator_Mode,
-	size,
-	alignment: int,
+	size, alignment: int,
 	old_memory: rawptr,
 	old_size: int,
 	location := #caller_location) -> ([]u8, runtime.Allocator_Error)
@@ -27,7 +26,7 @@ split_heap_allocator_proc :: proc (
 
 	#partial switch mode {
 		case .Alloc, .Alloc_Non_Zeroed:
-			result, err := alloc(allocator, u64(size), alignment)
+			result, err := alloc(allocator, size, alignment)
 			assert(alignment == 1 || (uintptr(result) % uintptr(alignment) == 0))
 			if err != nil {
 				return nil, err
@@ -85,7 +84,7 @@ split_heap_allocator_proc :: proc (
 Allocator :: struct {
 	hdr: runtime.Allocator,      // header for compatibility with Odin API
 	descriptors:     [^]Descriptor,    // array of descriptors
-	descriptor_count: u64,       // number of descriptors
+	descriptor_count: int,       // number of descriptors
 	pool_bottom:     uintptr,    // lowest address in the pool
 	pool_top:        uintptr,    // highest address in the pool
 	pool_cork:       uintptr,    // the bottom of the pool area already used for blocks
@@ -95,7 +94,7 @@ Allocator :: struct {
 	 the end of descriptor array) plus all freed blocks. Takes into account the space
 	 allocated by descriptor descriptors.
 	 */
-	free:        u64,
+	free:        int,
 }
 
 /*
@@ -106,7 +105,7 @@ Allocator :: struct {
 split_heap_allocator_init :: proc "contextless" (allocator: ^Allocator, pool: uintptr, pool_size: u64) -> runtime.Allocator {
 	allocator.pool_bottom = uintptr(pool)
 	allocator.pool_top = uintptr(pool) + uintptr(pool_size)
-	allocator.free = pool_size
+	allocator.free = int(pool_size)
 
 	// descriptors will be added from the beginning (aka bottom) of the pool
 	allocator.descriptors = cast([^]Descriptor)(allocator.pool_bottom)
@@ -130,7 +129,7 @@ split_heap_allocator_init :: proc "contextless" (allocator: ^Allocator, pool: ui
  Calling alloc() with 0 requested bytes is a safe no-op and returns nil
  (which is also safe to pass to a subsequent free()).
  */
-alloc :: proc (allocator: ^Allocator, request: u64, alignment: int=1) -> (rawptr, runtime.Allocator_Error) {
+alloc :: proc (allocator: ^Allocator, request: int, alignment: int=1) -> (rawptr, runtime.Allocator_Error) {
 
 	// a surprisingly frequent special case
 	if request == 0 {
@@ -150,7 +149,7 @@ alloc :: proc (allocator: ^Allocator, request: u64, alignment: int=1) -> (rawptr
 	}
 
 	err: runtime.Allocator_Error
-	descriptor, err = _allocate_from_pool_aligned(allocator, uintptr(adjusted_request), alignment)
+	descriptor, err = _allocate_from_pool_aligned(allocator, adjusted_request, alignment)
 	if err != .None {
 		return nil, err
 	}
@@ -161,7 +160,7 @@ alloc :: proc (allocator: ^Allocator, request: u64, alignment: int=1) -> (rawptr
  Adjusts the request size to the nearest higher "nice" value
  which is a multiple of 16 (and precise 16 if the request is smaller than that)
  */
-_adjust_request_size :: proc (request: u64) -> u64 {
+_adjust_request_size :: proc (request: int) -> int {
 	if request < 16 { return 16 }
 	return (request % 16 == 0) ? request : 16*(1 + request/16)
 }
@@ -195,7 +194,7 @@ free :: proc (allocator: ^Allocator, address: rawptr) -> runtime.Allocator_Error
 	// peruse the descriptors to find where this address belongs
 	// (start from the end because most churn happens at the end)
 	candidate_block_descriptor: ^Descriptor = nil
-	for i := allocator.descriptor_count-1; i32(i)>=0; i = i-1 {
+	for i := allocator.descriptor_count-1; i >= 0; i = i-1 {
 		descriptor := &allocator.descriptors[i]
 
 		if uintptr(address) == descriptor.block_address {
@@ -226,7 +225,7 @@ free :: proc (allocator: ^Allocator, address: rawptr) -> runtime.Allocator_Error
 
 free_all :: proc (allocator: ^Allocator) -> runtime.Allocator_Error {
 	allocator.pool_cork = allocator.pool_top
-	allocator.free = u64(allocator.pool_top - allocator.pool_bottom)
+	allocator.free = int(allocator.pool_top - allocator.pool_bottom)
 	allocator.descriptors = cast([^]Descriptor)(allocator.pool_bottom)
 	allocator.descriptor_count = 0
 	return .None
@@ -249,7 +248,7 @@ _allocate_with_existing_descriptor :: proc (allocator: ^Allocator, descriptor: ^
  by reusing freed blocks.
  Returns the descriptor of the newly allocated (reused) block, or nil if not found.
  */
-_allocate_with_existing_descriptors :: proc (allocator: ^Allocator, request: u64, alignment: int = 1) -> ^Descriptor {
+_allocate_with_existing_descriptors :: proc (allocator: ^Allocator, request: int, alignment: int = 1) -> ^Descriptor {
 	assert(request > 0)
 	assert(alignment > 0)
 
@@ -297,8 +296,8 @@ _allocate_with_existing_descriptors :: proc (allocator: ^Allocator, request: u64
  Returns the amount of free space (in bytes) in the pool, e.g. free memory
  that is not currently subdivided into blocks.
  */
-_get_free_pool_space :: proc (allocator: ^Allocator) -> uintptr {
-	return allocator.pool_cork - allocator.pool_bottom - _get_descriptors_size(allocator)
+_get_free_pool_space :: proc (allocator: ^Allocator) -> int {
+	return int(allocator.pool_cork - allocator.pool_bottom - _get_descriptors_size(allocator))
 }
 
 /*
@@ -306,7 +305,7 @@ _get_free_pool_space :: proc (allocator: ^Allocator) -> uintptr {
  creating a new block and a new descriptor for it
  (needed memory is the size of the block plus size of the descriptor).
  */
-_allocate_from_pool :: proc (allocator: ^Allocator, request: uintptr) -> (^Descriptor, runtime.Allocator_Error) {
+_allocate_from_pool :: proc (allocator: ^Allocator, request: int) -> (^Descriptor, runtime.Allocator_Error) {
 	assert(request > 0)
 
 	// we will need memory both for the new block and for its descriptor descriptor
@@ -324,18 +323,18 @@ _allocate_from_pool :: proc (allocator: ^Allocator, request: uintptr) -> (^Descr
 		"descriptor array and pool area overlap")
 
 	// take the requested amount of space from the pool
-	address := allocator.pool_cork - request
-	allocator.pool_cork -= request
+	address := allocator.pool_cork - uintptr(request)
+	allocator.pool_cork -= uintptr(request)
 
 	// add a new descriptor for the newly allocated block
 	descriptor := &allocator.descriptors[allocator.descriptor_count]
 	allocator.descriptor_count += 1
 	descriptor.block_address = address
-	descriptor.block_size = i64(request)
+	descriptor.block_size = request
 
 	// reduce the free space by the size of the new block,
 	// and also by the descriptor describing the new block
-	allocator.free -= u64(request)
+	allocator.free -= request
 	allocator.free -= size_of(Descriptor)
 
 	return descriptor, .None
@@ -376,12 +375,12 @@ _try_coalesce_last_block :: proc (allocator: ^Allocator) -> bool {
 	return false
 }
 
-_allocate_from_pool_aligned :: proc (allocator: ^Allocator, request: uintptr, alignment: int) -> (^Descriptor, runtime.Allocator_Error) {
+_allocate_from_pool_aligned :: proc (allocator: ^Allocator, request: int, alignment: int) -> (^Descriptor, runtime.Allocator_Error) {
 	assert(request > 0)
 	assert(alignment > 0)
 
 	// how much padding we need to be aligned
-	padding := allocator.pool_cork % uintptr(alignment)
+	padding := int(allocator.pool_cork % uintptr(alignment))
 	if padding == 0 {
 
 		// we are lucky and the cork is properly aligned, so allocate normally

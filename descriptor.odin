@@ -14,7 +14,7 @@ Descriptor :: struct {
 	 Size of the block in bytes; positive if the block is allocated,
 	 negative if it is free.
 	 */
-	block_size:    i64,
+	block_size:    int,
 }
 
 /*
@@ -35,11 +35,11 @@ _is_block_occupied :: proc (descriptor: ^Descriptor) -> bool {
  Returns the size of the block (which may be either free or occupied)
  as recorded in the descriptor.
  */
-_get_block_size :: proc (descriptor: ^Descriptor) -> u64 {
+_get_block_size :: proc (descriptor: ^Descriptor) -> int {
 	if descriptor.block_size < 0 {
-		return u64(-descriptor.block_size)
+		return -descriptor.block_size
 	}
-	return u64(descriptor.block_size)
+	return descriptor.block_size
 }
 
 /*

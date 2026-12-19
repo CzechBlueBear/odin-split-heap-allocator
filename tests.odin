@@ -34,11 +34,11 @@ check_allocator_sanity :: proc (allocator: ^Allocator) {
     }
 
     // check if precalculated free memory size is equal to reality
-    real_mem_free := u64(allocator.pool_top - allocator.pool_bottom - _get_descriptors_size(allocator))
+    real_mem_free := int(allocator.pool_top - allocator.pool_bottom - _get_descriptors_size(allocator))
     for i in 0..<allocator.descriptor_count {
         descriptor := allocator.descriptors[i]
         if _is_block_occupied(&descriptor) {
-            real_mem_free -= u64(descriptor.block_size)
+            real_mem_free -= descriptor.block_size
         }
     }
     assert(real_mem_free == allocator.free, "precalculated memory does not match real")
@@ -186,7 +186,7 @@ test3 :: proc(t: ^testing.T) {
     blocks: [256]rawptr
     err: runtime.Allocator_Error
     for i in 0..<len(blocks) {
-        blocks[i], err = alloc(&allocator, u64(i))
+        blocks[i], err = alloc(&allocator, i)
         testing.expect_value(t, err, runtime.Allocator_Error.None)
     }
 
